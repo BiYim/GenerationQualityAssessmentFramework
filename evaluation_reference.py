@@ -1,4 +1,3 @@
-"""Build the shared Z-score training reference and fixed kernel."""
 
 import hashlib
 import json
@@ -24,11 +23,11 @@ REFERENCE_ROOT = Path("runs/evaluation")
 
 
 def code_path(name):
-    """Resolve a source file for code fingerprinting after the package move."""
     package_dir = Path(__file__).resolve().parent
-    if name == "data.py":
-        return package_dir.parent / name
-    return package_dir / name
+    for candidate in (package_dir / name, package_dir.parent / name):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"Code file not found under tsgcm/: {name}")
 
 
 def fingerprint(value):
@@ -125,7 +124,6 @@ def _settings(cfg):
 
 
 def sample_indices(size, count, seed):
-    """Choose the prescribed subset uniformly, preserving its original order."""
     if count > size:
         raise ValueError(f"Requested {count} windows, but only {size} are available")
     if count == size:
@@ -172,7 +170,6 @@ def _bandwidth(train, indices):
 
 
 def prepare_reference(cfg, reference_root=REFERENCE_ROOT):
-    """Return the frozen manifest, reference windows and manifest path."""
     settings = _settings(cfg)
     source_hash = file_sha256(cfg.data.path)
     frame = load_raw_dataframe(cfg.data.path)

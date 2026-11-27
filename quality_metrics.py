@@ -1,4 +1,3 @@
-"""Unpaired generation metrics for normalized [N, K, L] windows."""
 
 from numbers import Integral
 
@@ -38,7 +37,6 @@ def _metric_inputs(real, gen):
 
 
 def wasserstein_marginal(real, gen):
-    """Mean per-variable Wasserstein-1 distance over all observations."""
     real, gen = _metric_inputs(real, gen)
     return float(np.mean([
         wasserstein_distance(real[:, k, :].ravel(), gen[:, k, :].ravel())
@@ -59,7 +57,6 @@ def _acf_matrix(data, lags):
 
 
 def acf_distance(real, gen, lags, *, diagnostics=False):
-    """Average window autocorrelations before comparing the two samples."""
     real, gen = _metric_inputs(real, gen)
     lags = validate_lags(lags, real.shape[2], 1, "ACF lags")
     real_acf, real_constant = _acf_matrix(real, lags)
@@ -86,7 +83,6 @@ def _pooled_pearson(data, lag):
 
 
 def lagged_ccf_distance(real, gen, lags, *, diagnostics=False):
-    """Compare pooled lagged Pearson coefficients over ordered off-diagonal pairs."""
     real, gen = _metric_inputs(real, gen)
     lags = validate_lags(lags, real.shape[2], 0, "CCF lags")
     variables = real.shape[1]
@@ -134,7 +130,6 @@ def mmd_gamma(sigma):
 
 
 def mmd2_rbf(real, gen, sigma, block_size=256):
-    """Fixed-kernel, U-statistic-form MMD², including negative estimates."""
     real, gen = _metric_inputs(real, gen)
     gamma = mmd_gamma(sigma)
     if isinstance(block_size, bool) or not isinstance(block_size, Integral) or block_size < 1:

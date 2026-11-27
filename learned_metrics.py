@@ -1,4 +1,3 @@
-"""Post-hoc sequence discrimination and soft-sensor augmentation metrics."""
 
 from copy import deepcopy
 from math import isfinite
@@ -43,7 +42,6 @@ class _EarlyStopping:
 
 
 def discriminator_split(synthetic_count, fractions, seed):
-    """Shuffle and partition the discriminator's sampling units without overlap."""
     train_count = int(round(synthetic_count * fractions[0]))
     val_count = int(round(synthetic_count * fractions[1]))
     if min(train_count, val_count, synthetic_count - train_count - val_count) < 2:
@@ -72,10 +70,9 @@ def _discriminator_loss(real_logits, gen_logits):
 
 
 def timegan_discriminative(real, synthetic, settings, device):
-    """Discriminate shuffled partitions of real training and generated windows."""
     real_train = real["train"]
     real_per_group, gen_per_group = settings.get("generation_ratio", (1, 3))
-    # Complete groups preserve the configured ratio even when the input pools differ in size.
+
     group_count = min(len(real_train) // real_per_group, len(synthetic) // gen_per_group)
     split_seed = settings["subset_seed"]
     groups = discriminator_split(group_count, settings["synthetic_fractions"], split_seed)
@@ -135,7 +132,6 @@ def timegan_discriminative(real, synthetic, settings, device):
 
 
 def soft_sensor_arrays(windows, targets):
-    """Align each process observation with the previously observed quality values."""
     quality = windows[:, targets, :].transpose(0, 2, 1)
     process = windows[:, [i for i in range(windows.shape[1]) if i not in targets], :].transpose(0, 2, 1)
     previous_quality = np.zeros_like(quality)
@@ -192,7 +188,6 @@ def _gain(real, augmented):
 
 
 def soft_sensor_augmentation(train, val, test, synthetic, targets, names, settings, device):
-    """Estimate current quality under matched real-only and augmented training budgets."""
     rng = np.random.default_rng(settings.get("subset_seed", settings["seeds"][0]))
     val = val[rng.permutation(len(val))]
     test = test[rng.permutation(len(test))]

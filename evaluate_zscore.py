@@ -1,4 +1,3 @@
-"""Evaluate generation fidelity and utility in the shared training Z-score space."""
 
 import argparse
 from pathlib import Path
@@ -8,7 +7,7 @@ import torch
 
 from ..data import TimeSeriesData
 from ..utils import file_sha256, load_config
-from .evaluate import _quality_results, _read_generated
+from .evaluate import CODE_FILES, _quality_results, _read_generated
 from .evaluation_reference import (
     REFERENCE_ROOT, _integer, _window_array, code_path, fingerprint,
     prepare_reference, scaler_parameters, write_evaluation_json,
@@ -116,9 +115,10 @@ def evaluate_zscore(cfg, run_dir, *, device="cpu", reference_root=REFERENCE_ROOT
         "real_window_indices": manifest["real_window_indices"],
         "real_windows_sha256": manifest["real_windows_sha256"],
         "test_target_rows": (starts["test"] + manifest["seq_len"] - 1).tolist(),
-        "code_sha256": {name: file_sha256(code_path(name)) for name in
-                        ("evaluate_zscore.py", "learned_metrics.py", "quality_metrics.py", "evaluate.py",
-                         "evaluation_reference.py", "data.py")},
+        "code_sha256": {
+            name: file_sha256(code_path(name))
+            for name in ("evaluate_zscore.py", "learned_metrics.py", *CODE_FILES)
+        },
         "torch_version": str(torch.__version__),
         "device": str(device),
         "torch_cpu_threads": torch.get_num_threads(),
