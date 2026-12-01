@@ -1,3 +1,4 @@
+"""Build the shared Z-score training reference and fixed kernel."""
 
 import hashlib
 import json
@@ -11,23 +12,16 @@ import numpy as np
 from scipy.spatial.distance import pdist
 from sklearn.preprocessing import StandardScaler
 
-from ..data import (
-    build_scaler, chronological_split, load_raw_dataframe, load_segment_starts,
-    window_start_rows,
+from .data import (
+    build_scaler, chronological_split, load_segment_starts, read_evaluation_frame,
+    split_indices_from_column, window_start_rows,
 )
-from ..utils import file_sha256, load_json
 from .quality_metrics import ACF_CONSTANT_THRESHOLD, mmd_gamma, validate_lags, validate_windows
+from .utils import file_sha256, load_json
 
-PROTOCOL_VERSION = "generation_quality_zscore_train_v5"
-REFERENCE_ROOT = Path("runs/evaluation")
-
-
-def code_path(name):
-    package_dir = Path(__file__).resolve().parent
-    for candidate in (package_dir / name, package_dir.parent / name):
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(f"Code file not found under tsgcm/: {name}")
+PROTOCOL_VERSION = "generation_quality_zscore_train_v6"
+CCF_MODE = "window_centered_pooled_lagged_pearson_offdiag"
+REFERENCE_ROOT = Path(__file__).resolve().parents[2] / "runs" / "evaluation"
 
 
 def fingerprint(value):
@@ -64,6 +58,7 @@ def _save_reference_windows(path, windows):
     def save(temp):
         with temp.open("wb") as handle:
             np.save(handle, windows, allow_pickle=False)
+
     _atomic_write(path, save)
 
 
@@ -97,6 +92,9 @@ def _settings(cfg):
     training_seeds = [_integer(seed, "training seed", 0) for seed in training_seeds]
     if not training_seeds or len(set(training_seeds)) != len(training_seeds):
         raise ValueError("evaluation.training_seeds must be nonempty and unique")
+    ccf_mode = evaluation.get("ccf_mode", CCF_MODE)
+    if ccf_mode != CCF_MODE:
+        raise ValueError(f"This protocol requires ccf_mode={CCF_MODE}")
     return {
         "protocol_version": PROTOCOL_VERSION,
         "layout": "BKL",
@@ -110,12 +108,12 @@ def _settings(cfg):
         "acf_constant_threshold": ACF_CONSTANT_THRESHOLD,
         "ccf_lags": validate_lags(evaluation.get("ccf_lags", [0, *range(1, min(9, length))]),
                                   length, 0, "CCF lags"),
-        "ccf_mode": "pooled_lagged_pearson_offdiag",
+        "ccf_mode": ccf_mode,
         "mmd_estimator": "u_statistic_form",
         "mmd_bandwidth_source": "shared_real_train",
         "mmd_bandwidth_seed": _integer(evaluation.get("mmd_bandwidth_seed", 0), "bandwidth seed", 0),
         "mmd_bandwidth_max_windows": _integer(evaluation.get("mmd_bandwidth_max_windows", 2000),
-                                             "bandwidth sample count", 2),
+                                              "bandwidth sample count", 2),
         "mmd_block_size": _integer(evaluation.get("mmd_block_size", 256), "MMD block size", 1),
         "evaluation_subset_seed": _integer(evaluation.get("subset_seed", 0), "subset seed", 0),
         "sample_count": sample_count,
@@ -124,6 +122,7 @@ def _settings(cfg):
 
 
 def sample_indices(size, count, seed):
+    """Choose the prescribed subset uniformly, preserving its original order."""
     if count > size:
         raise ValueError(f"Requested {count} windows, but only {size} are available")
     if count == size:
@@ -132,7 +131,7 @@ def sample_indices(size, count, seed):
 
 
 def _window_array(values, length, starts, first_row):
-    windows = [values[row - first_row : row - first_row + length] for row in starts]
+    windows = [values[row - first_row: row - first_row + length] for row in starts]
     return np.ascontiguousarray(np.stack(windows).transpose(0, 2, 1))
 
 
@@ -170,9 +169,10 @@ def _bandwidth(train, indices):
 
 
 def prepare_reference(cfg, reference_root=REFERENCE_ROOT):
+    """Return the frozen manifest, reference windows and manifest path."""
     settings = _settings(cfg)
     source_hash = file_sha256(cfg.data.path)
-    frame = load_raw_dataframe(cfg.data.path)
+    frame = read_evaluation_frame(cfg.data)
     if source_hash != file_sha256(cfg.data.path):
         raise ValueError("Dataset changed while preparing the evaluation reference")
     raw = frame.to_numpy(dtype=np.float32)
@@ -184,10 +184,17 @@ def prepare_reference(cfg, reference_root=REFERENCE_ROOT):
 
     names = list(frame.columns)
     split_names = ("train", "val", "test")
-    split = list(cfg.data.split)
-    if len(split) != 3 or any(not np.isfinite(f) or not 0 < f < 1 for f in split):
-        raise ValueError("Expected three positive chronological split fractions")
-    rows = dict(zip(split_names, chronological_split(len(raw), split)))
+    split_column = cfg.data.get("split_column")
+    if split_column:
+        rows = split_indices_from_column(cfg.data.path, split_column, split_names)
+        split = [len(rows[name]) / len(raw) for name in split_names]
+        rounding = None
+    else:
+        split = list(cfg.data.split)
+        if len(split) != 3 or any(not np.isfinite(f) or not 0 < f < 1 for f in split):
+            raise ValueError("Expected three positive chronological split fractions")
+        rounding = cfg.data.get("split_rounding", "round")
+        rows = dict(zip(split_names, chronological_split(len(raw), split, rounding=rounding)))
     length, stride = settings["seq_len"], settings["stride"]
     starts = {
         name: window_start_rows(int(indices[0]), int(indices[-1]) + 1, length, stride, segment_starts)
@@ -214,6 +221,11 @@ def prepare_reference(cfg, reference_root=REFERENCE_ROOT):
     }
     if segment_starts:
         spec["segment_start_rows"] = segment_starts
+    if split_column:
+        spec["split_column"] = split_column
+        spec["split_source"] = "column"
+    if rounding is not None and rounding != "round":
+        spec["split_rounding"] = rounding
     protocol_id = fingerprint(spec)
     directory = Path(reference_root) / f"{Path(cfg.data.path).stem}-{protocol_id[:16]}"
     manifest_path = directory / "manifest.json"

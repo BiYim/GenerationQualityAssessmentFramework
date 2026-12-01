@@ -1,3 +1,4 @@
+"""Unpaired generation metrics for normalized [N, K, L] windows."""
 
 from numbers import Integral
 
@@ -37,6 +38,7 @@ def _metric_inputs(real, gen):
 
 
 def wasserstein_marginal(real, gen):
+    """Mean per-variable Wasserstein-1 distance over all observations."""
     real, gen = _metric_inputs(real, gen)
     return float(np.mean([
         wasserstein_distance(real[:, k, :].ravel(), gen[:, k, :].ravel())
@@ -57,6 +59,7 @@ def _acf_matrix(data, lags):
 
 
 def acf_distance(real, gen, lags, *, diagnostics=False):
+    """Average window autocorrelations before comparing the two samples."""
     real, gen = _metric_inputs(real, gen)
     lags = validate_lags(lags, real.shape[2], 1, "ACF lags")
     real_acf, real_constant = _acf_matrix(real, lags)
@@ -65,6 +68,15 @@ def acf_distance(real, gen, lags, *, diagnostics=False):
     if diagnostics:
         return distance, real_constant, gen_constant
     return distance
+
+
+def _center_each_window(data):
+    """Center each variable within each complete BKL window."""
+    data = np.asarray(data, dtype=np.float64)
+    centered = data - data.mean(axis=2, keepdims=True)
+    constant = np.ptp(data, axis=2) == 0
+    centered[constant] = 0.0
+    return centered
 
 
 def _pooled_pearson(data, lag):
@@ -83,11 +95,14 @@ def _pooled_pearson(data, lag):
 
 
 def lagged_ccf_distance(real, gen, lags, *, diagnostics=False):
+    """Compare window-centered pooled lagged Pearson correlations."""
     real, gen = _metric_inputs(real, gen)
     lags = validate_lags(lags, real.shape[2], 0, "CCF lags")
     variables = real.shape[1]
     if variables < 2:
         raise ValueError("CCF requires at least two variables")
+    real = _center_each_window(real)
+    gen = _center_each_window(gen)
     offdiag = ~np.eye(variables, dtype=bool)
     by_lag = {}
     constants = {}
@@ -130,6 +145,7 @@ def mmd_gamma(sigma):
 
 
 def mmd2_rbf(real, gen, sigma, block_size=256):
+    """Fixed-kernel, U-statistic-form MMD², including negative estimates."""
     real, gen = _metric_inputs(real, gen)
     gamma = mmd_gamma(sigma)
     if isinstance(block_size, bool) or not isinstance(block_size, Integral) or block_size < 1:
