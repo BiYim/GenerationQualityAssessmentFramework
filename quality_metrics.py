@@ -3,11 +3,13 @@
 from numbers import Integral
 
 import numpy as np
+from scipy.signal import periodogram
 from scipy.spatial.distance import cdist
 from scipy.stats import wasserstein_distance
 
 ACF_CONSTANT_THRESHOLD = 1e-12
-QUALITY_METRICS = ("WD", "ACF_Dist", "CCF_Dist", "MMD2")
+PSD_MODE = "window_demeaned_periodogram_mean_l1_non_dc"
+QUALITY_METRICS = ("WD", "ACF_Dist", "CCF_Dist", "MMD2", "PSD_Dist")
 
 
 def validate_windows(data, name, shape=None):
@@ -156,3 +158,51 @@ def mmd2_rbf(real, gen, sigma, block_size=256):
     yy = _kernel_sum(y, y, gamma, block_size, within=True) / (m * (m - 1))
     xy = _kernel_sum(x, y, gamma, block_size) / (n * m)
     return float(xx + yy - 2.0 * xy)
+
+
+def psd_distance(real, gen, *, diagnostics=False):
+    """Mean absolute distance of averaged one-sided non-DC PSDs (BKL)."""
+    real, gen = _metric_inputs(real, gen)
+    length = real.shape[-1]
+    if length < 2:
+        raise ValueError("PSD requires window length >= 2")
+
+    def mean_psd(data):
+        total = np.zeros((data.shape[1], length // 2), dtype=np.float64)
+        # Fixed implementation batch; not a statistical sampling step.
+        for start in range(0, len(data), 256):
+            freq, power = periodogram(
+                data[start:start + 256],
+                fs=1.0,
+                window="boxcar",
+                nfft=length,
+                detrend="constant",
+                return_onesided=True,
+                scaling="density",
+                axis=-1,
+            )
+            total += power[..., 1:].sum(axis=0, dtype=np.float64)
+        return freq[1:], total / len(data)
+
+    freq, real_psd = mean_psd(real)
+    gen_freq, gen_psd = mean_psd(gen)
+    if not np.array_equal(freq, gen_freq):
+        raise ValueError("PSD frequency grids differ")
+    if not np.isfinite(real_psd).all() or not np.isfinite(gen_psd).all():
+        raise FloatingPointError("Nonfinite PSD values")
+
+    error = np.abs(real_psd - gen_psd)
+    distance = float(error.mean())
+    if not np.isfinite(distance):
+        raise FloatingPointError("Nonfinite PSD distance")
+    if not diagnostics:
+        return distance
+
+    return distance, {
+        "frequency": freq.tolist(),
+        "frequency_unit": "cycles_per_sample",
+        "real_mean_psd": real_psd.tolist(),
+        "generated_mean_psd": gen_psd.tolist(),
+        "abs_error_by_frequency": error.mean(axis=0).tolist(),
+        "abs_error_by_variable": error.mean(axis=1).tolist(),
+    }

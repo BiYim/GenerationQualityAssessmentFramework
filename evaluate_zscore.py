@@ -16,7 +16,7 @@ from .learned_metrics import soft_sensor_augmentation, timegan_discriminative
 from .utils import file_sha256, load_config
 
 RESULT_FILE = "eval_metrics_zscore_v3.json"
-PROTOCOL_VERSION = "generation_quality_zscore_train_learned_v7"
+PROTOCOL_VERSION = "generation_quality_zscore_train_learned_v8"
 
 
 def _positive_float(value, name):
@@ -155,6 +155,7 @@ def evaluate_zscore(cfg, run_dir, *, device="cpu", reference_root=REFERENCE_ROOT
     }
     path = Path(output) if output is not None else run_dir / RESULT_FILE
     write_evaluation_json(path, result)
+    print(f"[zscore] PSD_Dist={quality['PSD_Dist']:.6f}")
     if discr is not None:
         print(f"[zscore] Discriminative_Score={result['Discriminative_Score']:.6f}")
     for name, metrics in augmentation["target_metrics"].items():

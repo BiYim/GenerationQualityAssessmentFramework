@@ -7,18 +7,25 @@ MAE、RMSE 和 R² 变化。
 ## CCF 与 Soft Sensor 协议
 
 参考协议为 `generation_quality_zscore_train_v6`，`evaluation.ccf_mode` 固定为
-`window_centered_pooled_lagged_pearson_offdiag`：CCF 在内部先对每个窗口每个变量沿时间轴去均值，再沿用原 pooled lagged Pearson 内核与非对角聚合；WD、ACF、MMD² 的输入不变。
-学习型协议为 `generation_quality_zscore_train_learned_v7`，`soft_sensor.training_protocol` 固定为 `full_dataset_per_epoch`：只训练 Real-only 与 Real+Synthetic 两组，每组每轮完整遍历本组数据（含尾部不足一个 batch 的批次），早停只用真实验证集，真实测试集只用于最终评价。
-报告中的 `ccf_mode`、`training_protocol`、`steps_per_epoch`、`max_optimizer_steps_per_fit` 与各组实际 `optimizer_steps` 记录口径；旧协议报告须另行保存，不能与新结果合并比较。
+`window_centered_pooled_lagged_pearson_offdiag`：CCF 在内部先对每个窗口每个变量沿时间轴去均值，再沿用原 pooled lagged
+Pearson 内核与非对角聚合；WD、ACF、MMD² 的输入不变。
+学习型协议为 `generation_quality_zscore_train_learned_v7`，`soft_sensor.training_protocol` 固定为
+`full_dataset_per_epoch`：只训练 Real-only 与 Real+Synthetic 两组，每组每轮完整遍历本组数据（含尾部不足一个 batch
+的批次），早停只用真实验证集，真实测试集只用于最终评价。
+报告中的 `ccf_mode`、`training_protocol`、`steps_per_epoch`、`max_optimizer_steps_per_fit` 与各组实际 `optimizer_steps`
+记录口径；旧协议报告须另行保存，不能与新结果合并比较。
 
 ## 判别分数的随机划分
 
 判别分数只使用两类来源：真实训练集窗口与生成窗口；真实验证/测试窗口和其他来源均不参与。划分与原始 CSV 的时间顺序无关：
 
 1. 以 `evaluation.generation_ratio: [real, generated]` 为一个抽样单元的构成（默认 `[1, 3]`，即每组 1 个真实窗 + 3 个生成窗）。
-2. 用 `evaluation.subset_seed` 初始化的单个 `numpy.random.default_rng`，从两个来源池分别**无放回随机抽取** `组数 × 每组个数` 个样本，并按组配对。
-3. 组编号再经同一随机源打乱，按 `evaluation.learned_metrics.discriminator.split_fractions`（默认 `[0.7, 0.15, 0.15]`）依序切成训练/验证/测试；组数用最大余数法分配，保证三者之和等于总组数。
-4. 因为整个组被分配到同一个子集，每个子集内真实:生成严格等于 `generation_ratio`；各子集之间无重叠，样本索引随机而非按时间先后选取。报告中的 `discriminative.split` 记录了来源、策略、种子、比例和各子集组数，可用于复现核验。
+2. 用 `evaluation.subset_seed` 初始化的单个 `numpy.random.default_rng`，从两个来源池分别**无放回随机抽取** `组数 × 每组个数`
+   个样本，并按组配对。
+3. 组编号再经同一随机源打乱，按 `evaluation.learned_metrics.discriminator.split_fractions`（默认 `[0.7, 0.15, 0.15]`
+   ）依序切成训练/验证/测试；组数用最大余数法分配，保证三者之和等于总组数。
+4. 因为整个组被分配到同一个子集，每个子集内真实:生成严格等于 `generation_ratio`；各子集之间无重叠，样本索引随机而非按时间先后选取。报告中的
+   `discriminative.split` 记录了来源、策略、种子、比例和各子集组数，可用于复现核验。
 
 配置示例（两份 `configs/*.yaml` 已默认写入）：
 

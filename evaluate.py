@@ -13,8 +13,8 @@ from .evaluation_reference import (
     scaler_parameters, write_evaluation_json,
 )
 from .quality_metrics import (
-    QUALITY_METRICS, acf_distance, lagged_ccf_distance, mmd2_rbf, validate_windows,
-    wasserstein_marginal,
+    QUALITY_METRICS, PSD_MODE, acf_distance, lagged_ccf_distance, mmd2_rbf,
+    psd_distance, validate_windows, wasserstein_marginal,
 )
 from .utils import file_sha256, load_config, load_json
 from .vct_runs import METADATA_FILE, read_vct_generated
@@ -198,12 +198,15 @@ def _efficiency(gm, provenance, protocol_id):
 def _quality_results(real, gen, manifest):
     if manifest.get("ccf_mode") != CCF_MODE:
         raise ValueError("CCF protocol mismatch: rebuild the evaluation reference")
+    if manifest.get("psd_mode") != PSD_MODE:
+        raise ValueError("PSD protocol mismatch: rebuild the evaluation reference")
     wd = wasserstein_marginal(real, gen)
     acf, real_constant, gen_constant = acf_distance(real, gen, manifest["acf_lags"], diagnostics=True)
     ccf, by_lag, constant_sides = lagged_ccf_distance(real, gen, manifest["ccf_lags"], diagnostics=True)
     sigma = manifest["mmd_bandwidth"]["sigma"]
     mmd = mmd2_rbf(real, gen, sigma, manifest["mmd_block_size"])
-    if not np.isfinite([wd, acf, ccf, mmd]).all():
+    psd, psd_diagnostics = psd_distance(real, gen, diagnostics=True)
+    if not np.isfinite([wd, acf, ccf, mmd, psd]).all():
         raise ValueError("Quality metrics must be finite")
     positive_lags = [h for h in by_lag if h > 0]
     degenerate = np.flatnonzero((gen_constant >= 0.5) & (gen_constant > real_constant))
@@ -214,6 +217,13 @@ def _quality_results(real, gen, manifest):
         "ACF_Dist": acf,
         "CCF_Dist": ccf,
         "MMD2": mmd,
+        "PSD_Dist": psd,
+        "psd_mode": manifest["psd_mode"],
+        "psd_settings": manifest["psd_settings"],
+        "psd_diagnostics": {
+            "variable_names": manifest["variable_names"],
+            **psd_diagnostics,
+        },
         "CCF0_Dist": by_lag.get(0),
         "CCF_positive_lags_Dist": float(np.mean([by_lag[h] for h in positive_lags])) if positive_lags else None,
         "CCF_by_lag": by_lag,
@@ -280,6 +290,18 @@ def aggregate(cfg, run_dirs, output, mode, *, reference_root=REFERENCE_ROOT):
         result = load_json(path)
         if result["manifest_sha256"] != manifest_sha256 or result["protocol_id"] != manifest["protocol_id"]:
             raise ValueError(f"Incompatible evaluation protocol in {path}")
+        if result.get("protocol_version") != PROTOCOL_VERSION:
+            raise ValueError(f"Unexpected protocol version in {path}")
+        if result.get("psd_mode") != PSD_MODE or result.get("psd_settings") != manifest["psd_settings"]:
+            raise ValueError(f"Incompatible PSD protocol in {path}")
+        for key in QUALITY_METRICS:
+            value = result.get(key)
+            if type(value) not in (int, float) or not np.isfinite(value):
+                raise ValueError(f"Missing or invalid metric {key} in {path}")
+            if key == "PSD_Dist" and value < 0:
+                raise ValueError(f"Negative PSD distance in {path}")
+        if result.get("n_real") != manifest["reference_count"] or result.get("n_gen") != manifest["reference_count"]:
+            raise ValueError(f"Unequal or incompatible fidelity sample counts in {path}")
         versions.add(fingerprint(result["code_sha256"]))
         generation = result["generation"]
         generation_meta = path.parent / generation.get("generation_meta_file", "generation_meta.json")

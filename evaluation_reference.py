@@ -16,10 +16,12 @@ from .data import (
     build_scaler, chronological_split, load_segment_starts, read_evaluation_frame,
     split_indices_from_column, window_start_rows,
 )
-from .quality_metrics import ACF_CONSTANT_THRESHOLD, mmd_gamma, validate_lags, validate_windows
+from .quality_metrics import (
+    ACF_CONSTANT_THRESHOLD, PSD_MODE, mmd_gamma, validate_lags, validate_windows,
+)
 from .utils import file_sha256, load_json
 
-PROTOCOL_VERSION = "generation_quality_zscore_train_v6"
+PROTOCOL_VERSION = "generation_quality_zscore_train_v7"
 CCF_MODE = "window_centered_pooled_lagged_pearson_offdiag"
 REFERENCE_ROOT = Path(__file__).resolve().parents[2] / "runs" / "evaluation"
 
@@ -95,6 +97,9 @@ def _settings(cfg):
     ccf_mode = evaluation.get("ccf_mode", CCF_MODE)
     if ccf_mode != CCF_MODE:
         raise ValueError(f"This protocol requires ccf_mode={CCF_MODE}")
+    psd_mode = evaluation.get("psd_mode", PSD_MODE)
+    if psd_mode != PSD_MODE:
+        raise ValueError(f"This protocol requires psd_mode={PSD_MODE}")
     return {
         "protocol_version": PROTOCOL_VERSION,
         "layout": "BKL",
@@ -109,6 +114,20 @@ def _settings(cfg):
         "ccf_lags": validate_lags(evaluation.get("ccf_lags", [0, *range(1, min(9, length))]),
                                   length, 0, "CCF lags"),
         "ccf_mode": ccf_mode,
+        "psd_mode": psd_mode,
+        "psd_settings": {
+            "estimator": "periodogram",
+            "fs": 1.0,
+            "frequency_unit": "cycles_per_sample",
+            "window": "boxcar",
+            "nfft": length,
+            "detrend": "constant",
+            "return_onesided": True,
+            "scaling": "density",
+            "exclude_dc": True,
+            "per_window_power_normalization": False,
+            "reduction": "mean_windows_then_mean_absolute_over_variables_and_frequencies",
+        },
         "mmd_estimator": "u_statistic_form",
         "mmd_bandwidth_source": "shared_real_train",
         "mmd_bandwidth_seed": _integer(evaluation.get("mmd_bandwidth_seed", 0), "bandwidth seed", 0),
